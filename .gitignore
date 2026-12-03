@@ -1,0 +1,29 @@
+# ===== ความลับ — ห้าม commit เด็ดขาด =====
+# ค่าเหล่านี้ต้องอยู่ใน Script Properties ของ Apps Script เท่านั้น
+.env
+.env.*
+*.key
+*.pem
+secrets.json
+credentials.json
+service-account*.json
+
+# clasp — มี scriptId ซึ่งผูกกับโปรเจกต์เฉพาะเครื่อง
+.clasp.json
+.clasprc.json
+
+# ===== ไฟล์ระบบปฏิบัติการ =====
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ===== เครื่องมือพัฒนา =====
+node_modules/
+npm-debug.log*
+.vscode/
+.idea/
+
+# ===== ไฟล์ชั่วคราว =====
+*.tmp
+*.bak
+*~

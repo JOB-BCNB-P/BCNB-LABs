@@ -1,0 +1,4 @@
+code,name,category_code,brand,model,unit,track_mode,qty_total,room_code,condition,acquired_date,warranty_until,max_borrow_days,is_lendable,note
+EQ-0001,เครื่องวัดความดันโลหิตแบบดิจิทัล,MONITOR,Omron,HEM-7121,เครื่อง,bulk,10,LC 403,good,2567-05-01,2570-05-01,7,yes,ตัวอย่าง ลบบรรทัดนี้ได้
+EQ-0002,หุ่นฝึก CPR ผู้ใหญ่,MANIKIN,Laerdal,Resusci Anne,ตัว,serial,2,LC 401,good,,,14,yes,
+EQ-0003,เครื่องวัดออกซิเจนปลายนิ้ว,MONITOR,,,เครื่อง,bulk,20,LC 403,good,,,7,yes,
