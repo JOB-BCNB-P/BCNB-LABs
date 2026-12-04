@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>BCNB-LABs | วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ</title>
+  <meta name="description" content="ระบบบริหารจัดการห้องปฏิบัติการและอุปกรณ์ วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ">
+  <meta name="robots" content="noindex, nofollow">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css?v=dev">
+</head>
+<body>
+
+<!-- ======================= LOGIN ======================= -->
+<div class="login-wrap" id="loginView">
+  <div class="login-card glass">
+    <div class="login-logo">LAB</div>
+    <h1>BCNB-LABs</h1>
+    <p class="login-org">ระบบบริหารจัดการห้องปฏิบัติการและอุปกรณ์<br>วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ</p>
+
+    <div class="login-note">
+      <span data-icon="shield"></span>
+      <div>เข้าสู่ระบบด้วยบัญชี Google ของวิทยาลัย (<b>@bcn.ac.th</b>)
+        ระบบยืนยันตัวตนผ่าน Google ไม่ต้องกรอกรหัสผ่านในหน้านี้</div>
+    </div>
+
+    <button class="btn btn-p btn-lg" id="btnLogin" type="button">
+      <span data-icon="login"></span> เข้าสู่ระบบด้วยบัญชี Google
+    </button>
+
+    <div class="login-msg" id="loginMsg" hidden></div>
+
+    <p class="login-foot">
+      หากเข้าระบบไม่ได้ หรือยังไม่เคยได้รับสิทธิ์ กรุณาติดต่อผู้ดูแลระบบของวิทยาลัย
+    </p>
+  </div>
+</div>
+
+<!-- ======================= APP SHELL ======================= -->
+<div class="app" id="app" hidden>
+
+  <aside class="sidebar" id="sidebar" aria-label="เมนูหลัก">
+    <div class="brand">
+      <div class="brand-mark">LAB</div>
+      <div class="brand-text">
+        <b>BCNB-LABs</b>
+        <span>วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ</span>
+      </div>
+    </div>
+    <nav id="nav" aria-label="รายการเมนู"></nav>
+    <div class="sidebar-foot">
+      <button class="nav-item" id="btnLogout" type="button">
+        <span class="ico" data-icon="logout"></span>
+        <span class="txt">ออกจากระบบ</span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn" id="btnMenu" type="button" aria-label="เปิด/ปิดเมนู" data-icon="menu"></button>
+
+      <div class="page-title">
+        <h1 id="pgTitle">แดชบอร์ด</h1>
+        <p id="pgSub"></p>
+      </div>
+
+      <button class="icon-btn" id="btnTheme" type="button" aria-label="สลับธีมสว่าง/มืด"></button>
+
+      <button class="icon-btn" id="btnBell" type="button" aria-label="การแจ้งเตือน" data-icon="bell">
+        <span class="dot" id="bellCount" hidden>0</span>
+      </button>
+
+      <button class="user-chip" id="btnUser" type="button">
+        <span class="avatar" id="avInit">–</span>
+        <span class="who">
+          <b id="uName">—</b>
+          <span id="uRole">—</span>
+        </span>
+      </button>
+    </header>
+
+    <main id="view" aria-live="polite"></main>
+
+    <footer class="app-foot">
+      <span>BCNB-LABs v2.0.0 · วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ</span>
+    </footer>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- ======================= MODAL (generic) ======================= -->
+<div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="mdTitle" hidden>
+  <div class="modal" id="modal">
+    <div class="modal-head">
+      <h3 id="mdTitle">หัวข้อ</h3>
+      <button class="icon-btn sm" id="mdClose" type="button" aria-label="ปิด" data-icon="close"></button>
+    </div>
+    <div class="modal-body" id="mdBody"></div>
+    <div class="modal-foot" id="mdFoot"></div>
+  </div>
+</div>
+
+<div class="toast-box" id="toastBox" aria-live="assertive"></div>
+
+<div class="busy" id="busy" hidden><div class="busy-spin"></div></div>
+
+<!-- =============================================================
+     ลำดับการโหลดสำคัญ ห้ามสลับ
+
+     supabase-js  ต้องมาก่อน auth.js  เพราะ auth.js เรียก createClient
+     config.js    ต้องมาก่อนทุกไฟล์ที่อ่าน window.LABS_CONFIG
+     utils.js     ต้องมาก่อน domain/* ซึ่งเรียก vUuid / thaiDate
+     authz.js     ต้องมาก่อน domain/* ซึ่งเรียก can_() / myId()
+     domain/*     ต้องมาก่อน api.js   ซึ่งอ้างฟังก์ชันในนั้น
+     api.js       ต้องมาก่อน app.js   ซึ่งเรียก API.call
+     app.js       ต้องมาก่อน pages/*  ซึ่งลงทะเบียนตัวเองใน PAGES
+     ============================================================= -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+
+<script src="js/config.js?v=dev"></script>
+<script src="js/auth.js?v=dev"></script>
+<script src="js/sb.js?v=dev"></script>
+<script src="js/utils.js?v=dev"></script>
+<script src="js/authz.js?v=dev"></script>
+<script src="js/ui.js?v=dev"></script>
+
+<script src="js/domain/rooms.js?v=dev"></script>
+<script src="js/domain/bookings.js?v=dev"></script>
+<script src="js/domain/equipment.js?v=dev"></script>
+<script src="js/domain/borrow.js?v=dev"></script>
+<script src="js/domain/dashboard.js?v=dev"></script>
+<script src="js/domain/notifications.js?v=dev"></script>
+<script src="js/domain/reports.js?v=dev"></script>
+<script src="js/domain/admin.js?v=dev"></script>
+
+<script src="js/api.js?v=dev"></script>
+<script src="js/app.js?v=dev"></script>
+
+<script src="js/pages/dashboard.js?v=dev"></script>
+<script src="js/pages/rooms.js?v=dev"></script>
+<script src="js/pages/bookings.js?v=dev"></script>
+<script src="js/pages/equipment.js?v=dev"></script>
+<script src="js/pages/borrow.js?v=dev"></script>
+<script src="js/pages/admin.js?v=dev"></script>
+
+<script>APP.boot();</script>
+</body>
+</html>

@@ -26,34 +26,71 @@
 
 ## 2. [สำคัญสูง] การยืนยันตัวตน
 
-- [ ] Deploy Web App ด้วย **Execute as: User accessing the web app**
-- [ ] Deploy Web App ด้วย **Who has access: Anyone within &lt;โดเมนวิทยาลัย&gt;**
-- [ ] ทดสอบด้วยบัญชี `@bcn.ac.th` ที่ **ไม่ใช่เจ้าของสคริปต์** แล้วได้ข้อความ
-      "รอการอนุมัติจากผู้ดูแลระบบ" (แปลว่าอ่านอีเมลผู้ใช้ได้จริง)
-- [ ] ทดสอบด้วยบัญชี Gmail นอกโดเมน แล้วเข้าไม่ได้
-- [ ] ยืนยันว่าโค้ด **ไม่มี** การ fallback ไป `getEffectiveUser()` (ตรวจใน `Auth.gs`)
-- [ ] ทดสอบว่าบัญชีสถานะ `pending` และ `suspended` เข้าระบบไม่ได้
+- [ ] Supabase > Authentication > Providers > เปิด **Google** และใส่ Client ID/Secret
+- [ ] Supabase > Authentication > URL Configuration ตั้ง **Site URL** และ
+      **Redirect URLs** ให้ตรงกับที่อยู่ GitHub Pages ของระบบ
+      ถ้าตั้งกว้างเกินไป (เช่นใส่ `*`) ผู้ไม่หวังดีพาผู้ใช้ไปหน้าของตนแล้วเก็บ token ได้
+- [ ] ทดสอบด้วยบัญชี `@bcn.ac.th` ที่ยังไม่มีในระบบ แล้วได้ข้อความ
+      "รอผู้ดูแลระบบอนุมัติ" และมองไม่เห็นข้อมูลใด
+- [ ] ทดสอบด้วยบัญชี Gmail นอกโดเมน แล้วเข้าไม่ได้ (ได้ข้อผิดพลาดการสมัคร)
+- [ ] **ทดสอบข้าม `hd`** เปิดหน้าล็อกอินแล้วลบพารามิเตอร์ `hd=bcn.ac.th`
+      ออกจาก URL ของ Google ด้วยมือ เลือกบัญชี Gmail แล้วต้องยังเข้าไม่ได้
+      ข้อนี้พิสูจน์ว่าด่านจริงคือ trigger ในฐานข้อมูล ไม่ใช่พารามิเตอร์ใน URL
+- [ ] ยืนยันว่า trigger มีอยู่จริง
+
+  ```sql
+  SELECT tgname FROM pg_trigger WHERE tgname = 'trg_lab_on_auth_user_created';
+  ```
+
+- [ ] ทดสอบว่าบัญชีสถานะ `pending` และ `suspended` มองไม่เห็นข้อมูลใด
+- [ ] ทดสอบว่าเปลี่ยนสถานะเป็น `suspended` แล้วผู้นั้นมองไม่เห็นข้อมูลทันที
+      **โดยไม่ต้องรอ JWT หมดอายุ** (สิทธิ์คำนวณจากฐานข้อมูลทุกคำขอ)
 
 ---
 
 ## 3. [สำคัญสูง] การจัดการ Secret
 
-`service_role` key ข้าม RLS ได้ทั้งฐานข้อมูล และ **ผู้ที่มีสิทธิ์แก้ไขโปรเจกต์ Apps Script
-อ่านค่านี้ได้จาก Script Properties ภายในไม่กี่วินาที**
+repo นี้เป็น **public** และ `js/config.js` ที่ commit ลงไปทุกคนอ่านได้
+ข้อนี้ไม่ใช่ปัญหา **ถ้าใส่คีย์ถูกชนิด** และเป็นปัญหาร้ายแรงที่สุดของทั้งระบบถ้าใส่ผิด
 
-- [ ] ตรวจรายชื่อผู้มีสิทธิ์ **Editor** ของโปรเจกต์ Apps Script — ต้องเหลือเท่าที่จำเป็นจริง
-- [ ] จัดทำรายชื่อผู้ที่เข้าถึง key ได้ และทบทวนทุก 6 เดือน
-- [ ] กำหนดขั้นตอน rotate key เมื่อมีคนออกจากตำแหน่งหรือเปลี่ยนหน้าที่
-- [ ] ยืนยันว่าไม่มี key ปรากฏในไฟล์ `.gs` หรือ `.html` ใดเลย
-      (ค้นหาคำว่า `eyJ` และ `supabase.co` ในโค้ดทั้งหมด)
-- [ ] ยืนยันว่าไม่มี key ใน Git repository หรือไฟล์ที่แชร์ใน Drive
-- [ ] ตรวจว่า `Admin_getSettings()` ไม่ส่งค่าที่ `is_secret = true` ออกไปฝั่ง Browser
+- [ ] เปิด `js/config.js` ยืนยันว่า `SUPABASE_KEY` ขึ้นต้นด้วย `sb_publishable_`
+- [ ] ยืนยันว่า **ไม่มี** `sb_secret_` หรือ JWT (`eyJ...`) ในไฟล์ใดใน repo
+
+  ```bash
+  git grep -nE "sb_secret_|eyJ[A-Za-z0-9_-]{20,}\." -- . && echo "พบปัญหา" || echo "ผ่าน"
+  ```
+
+- [ ] ค้นในประวัติ git ทุก commit ไม่ใช่แค่ไฟล์ปัจจุบัน
+
+  ```bash
+  git grep -nIE "sb_secret_|eyJ[A-Za-z0-9_-]{20,}\." $(git rev-list --all) && echo "พบปัญหา" || echo "ผ่าน"
+  ```
+
+  ถ้าพบ ต้อง **revoke key ที่ Supabase ก่อน** แล้วค่อยลบจากประวัติ
+  ลำดับกลับกันไม่ได้ เพราะคีย์ที่หลุดยังใช้งานได้จนกว่าจะ revoke
+- [ ] ติดตั้ง pre-commit hook แล้วบนทุกเครื่องที่ใช้พัฒนา
+      (hook อยู่ใน `.git/hooks` ซึ่ง git ไม่ติดตาม จึงไม่ติดมากับการ clone)
+- [ ] เปิด **Secret scanning** และ **Push protection** ที่ GitHub > Settings > Code security
+- [ ] ตั้ง Branch protection บน `main` เพราะ push ขึ้น `main` = deploy ทันที
+- [ ] ตรวจรายชื่อผู้มีสิทธิ์เข้า Supabase project (เห็น secret key ได้) และทบทวนทุก 6 เดือน
+- [ ] ตรวจว่า policy ของ `system_settings` ซ่อนค่าที่ `is_secret = true`
+      จากผู้ที่ไม่มีสิทธิ์ `setting.manage`
+
+  ```sql
+  -- ต้องเห็นเงื่อนไข is_secret = false อยู่ใน policy p_read
+  SELECT qual FROM pg_policies WHERE tablename='system_settings' AND policyname='p_read';
+  ```
 
 ---
 
-## 4. ฐานข้อมูล
+## 4. [สำคัญสูง] ฐานข้อมูลและ RLS
+
+ในสถาปัตยกรรมนี้ RLS คือด่านสิทธิ์เดียว ถ้าข้อนี้ไม่ผ่าน ไม่มีอะไรกันได้เลย
 
 - [ ] Run `BCNB_LABs_supabase.sql` ครบทั้งไฟล์ โดยไม่มี ERROR
+- [ ] Run `BCNB_LABs_security.sql` ครบทั้งไฟล์ โดยไม่มี ERROR
+- [ ] Run `BCNB_LABs_security_test.sql` บน **ฐานข้อมูลทดสอบใหม่** ได้ 60 ข้อผ่านทั้งหมด
+      (ห้ามรันบน project จริง เพราะส่วนที่ 0 เขียนทับ `auth.uid()`)
 - [ ] ตรวจว่า extension `btree_gist` และ `pgcrypto` ติดตั้งแล้ว
 - [ ] ตรวจว่า constraint `ex_room_bookings_no_overlap` มีอยู่จริง
 
@@ -61,7 +98,7 @@
   SELECT conname FROM pg_constraint WHERE conname = 'ex_room_bookings_no_overlap';
   ```
 
-- [ ] ตรวจว่า RLS เปิดครบทุกตาราง
+- [ ] ตรวจว่า RLS เปิดครบทุกตาราง — ควรได้ผลลัพธ์ว่าง
 
   ```sql
   SELECT tablename FROM pg_tables t
@@ -70,9 +107,46 @@
                     WHERE c.relname=t.tablename AND c.relrowsecurity);
   ```
 
+- [ ] ตรวจว่า **มี policy จริง** ไม่ใช่เปิด RLS เปล่า ๆ
+
+  ```sql
+  SELECT count(*) FROM pg_policies WHERE schemaname='public';   -- ต้องได้ 62
+  SELECT count(DISTINCT tablename) FROM pg_policies WHERE schemaname='public'; -- ต้องได้ 31
+  ```
+
+- [ ] ตรวจว่า **ไม่มี policy ที่ใช้ `true` ลอย ๆ** ซึ่งเท่ากับเปิดตารางนั้นให้ทุกคน
+
+  ```sql
+  SELECT tablename, policyname, qual, with_check FROM pg_policies
+  WHERE schemaname='public' AND (qual = 'true' OR with_check = 'true');
+  ```
+
   ควรได้ผลลัพธ์ว่าง
-- [ ] ทดสอบว่า `UPDATE audit_logs` ล้มเหลวจริง
-- [ ] ตั้งรหัสผ่านฐานข้อมูลที่แข็งแรงและเก็บแยกจาก service_role key
+- [ ] ตรวจว่า `fn_*` ไม่มีตัวใดที่ `authenticated` เรียกได้ นอกจาก 4 ตัวที่อนุญาต
+      (`fn_touch_updated_at`, `fn_audit_append_only`, `fn_th_date`, `fn_th_year`)
+
+  ```sql
+  SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='public' AND p.proname LIKE 'fn\_%'
+    AND has_function_privilege('authenticated', p.oid, 'EXECUTE');
+  ```
+
+- [ ] ตรวจว่า `anon` เข้าถึง 0 ตาราง
+
+  ```sql
+  SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND c.relkind='r'
+    AND has_table_privilege('anon', c.oid, 'SELECT');   -- ต้องได้ 0
+  ```
+
+- [ ] ทดสอบว่า `UPDATE audit_logs` และ `DELETE FROM audit_logs` ล้มเหลวจริง
+- [ ] ตรวจว่า trigger audit ครบ 18 ตาราง
+
+  ```sql
+  SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_lab_audit';   -- ต้องได้ 18
+  ```
+
+- [ ] ตั้งรหัสผ่านฐานข้อมูลที่แข็งแรงและเก็บในที่เก็บรหัสผ่านของหน่วยงาน
 - [ ] ตรวจรอบการสำรองข้อมูลของ Supabase plan ที่ใช้
 
 ---
@@ -81,10 +155,22 @@
 
 - [ ] มีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 2 คน (กันกรณีคนเดียวเข้าไม่ได้)
 - [ ] ทดสอบทุกบทบาทว่าเห็นเมนูและทำรายการได้ตรงตาม `PERMISSION_MATRIX.md`
-- [ ] ทดสอบว่าผู้ที่ไม่มีสิทธิ์เรียก API ตรงแล้วถูกปฏิเสธ (ไม่ใช่แค่ซ่อนเมนู)
+- [ ] **ทดสอบด้วยการข้ามหน้าเว็บ** เปิด DevTools Console ด้วยบัญชีนักศึกษา แล้วเรียก
+
+  ```js
+  // ต้องถูกปฏิเสธทั้งสองคำสั่ง
+  await AUTH.sb().rpc('api_decide_booking', { p_booking_id: '<uuid ของคำขอผู้อื่น>', p_decision: 'approved' })
+  await AUTH.sb().rpc('fn_dashboard_summary', { p_user_id: '<uuid ใครก็ได้>', p_is_admin: true })
+  ```
+
+  ข้อนี้สำคัญกว่าการทดสอบผ่านหน้าจอ เพราะพิสูจน์ว่าการซ่อนปุ่มไม่ใช่ด่านเดียว
+- [ ] **ทดสอบแก้ค่าสิทธิ์ในเครื่องผู้ใช้** ใน Console สั่ง
+      `ME.is_admin = true; ME.perms.push('booking.approve')` แล้วรีเฟรชเมนู
+      เมนูจะโผล่ขึ้นมา (คาดไว้แล้ว) แต่กดใช้งานจริงต้องยังถูกปฏิเสธทุกปุ่ม
 - [ ] ทดสอบว่าอาจารย์คนหนึ่งเปิดดูคำขอของอาจารย์อีกคนไม่ได้
+- [ ] ทดสอบว่าผู้มีสิทธิ์ `user.manage` ยกตัวเองเป็น `admin` ไม่ได้
 - [ ] ยืนยันว่า `student_login_enabled = false` จนกว่าจะมีนโยบายรองรับ
-- [ ] ทดสอบว่าเมื่อเปลี่ยนบทบาทแล้ว Session เดิมถูกเพิกถอนจริง
+- [ ] ทดสอบว่าเปลี่ยนบทบาทแล้วมีผลทันทีในคำขอถัดไป ไม่ต้องรอ JWT หมดอายุ
 
 ---
 
@@ -105,27 +191,55 @@
 
 ## 7. ความปลอดภัยระดับแอปพลิเคชัน
 
-- [ ] ทุก API ใน `Code.gs` เรียก `requireSession_()` และ `require_()` ครบ
-      (ตรวจด้วยการไล่อ่านทีละฟังก์ชัน)
-- [ ] ไม่มีจุดใดเชื่อ `userId`, `role`, `email`, `approvedBy` ที่ส่งมาจาก Browser
+- [ ] ทุกฟังก์ชัน `api_*` เรียก `lab.require()` หรือตรวจสิทธิ์เองครบ
+      (ไล่อ่านหัวข้อ 4 ของ `BCNB_LABs_security.sql` ทีละตัว)
+- [ ] ไม่มี `api_*` ตัวใดรับ `p_actor` หรือ `p_is_admin` เป็นพารามิเตอร์
+
+  ```sql
+  SELECT p.proname, pg_get_function_arguments(p.oid) FROM pg_proc p
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='public' AND p.proname LIKE 'api\_%'
+    AND pg_get_function_arguments(p.oid) ~ 'actor|is_admin';
+  ```
+
+  ควรได้ผลลัพธ์ว่าง ถ้ามี แปลว่าเปิดช่องให้ปลอมตัวตนได้
+- [ ] ทุก `api_*` และฟังก์ชันใน schema `lab` ตั้ง `SET search_path`
+      ไม่เช่นนั้นผู้ใช้สร้างตารางชื่อซ้ำใน schema ของตนแล้วหลอกฟังก์ชันได้
+
+  ```sql
+  SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname IN ('public','lab') AND p.prosecdef AND p.proconfig IS NULL;
+  ```
+
+  ควรได้ผลลัพธ์ว่าง
+- [ ] ไม่มีจุดใดใน `js/` ส่ง `requester_id`, `actor`, `role` หรือ `email`
+      ขึ้นไปให้ฐานข้อมูลเชื่อ
 - [ ] ข้อมูลทุกจุดที่แสดงผลผ่าน `UI.esc()` เพื่อป้องกัน XSS
 - [ ] ไม่มีการต่อ SQL string ที่ใดเลย — ใช้ RPC และ `encodeURIComponent` เท่านั้น
-- [ ] ข้อความแสดงข้อผิดพลาดไม่เปิดเผย stack trace หรือข้อมูลภายใน
-- [ ] ไม่มีการ log token หรือ key ลง Execution log
+- [ ] ข้อความแสดงข้อผิดพลาดไม่เปิดเผยรายละเอียดภายใน
+      (ตรวจ `translateError()` ใน `js/sb.js`)
 - [ ] ปุ่มทุกปุ่มที่ส่งข้อมูลมีสถานะ loading และกันการกดซ้ำ
 - [ ] ไฟล์ CSV ที่ส่งออกป้องกัน formula injection (ขึ้นต้นด้วย `=`, `+`, `-`, `@`)
-- [ ] ตั้ง `DEBUG_MODE = false` ในสภาพแวดล้อมจริง
+- [ ] ตรวจว่า workflow deploy กรองไฟล์ที่ไม่ควรขึ้นเว็บออก
+      (`database/`, `docs/`, `*.csv`, `*.xlsx`) — ไฟล์ SQL ไม่ควรเสิร์ฟจากเว็บ
+      แม้เนื้อหาไม่เป็นความลับ เพื่อไม่ให้บอกใบ้โครงสร้างโดยไม่จำเป็น
 
 ---
 
 ## 8. การใช้งานจริง
 
-- [ ] ตั้ง Timezone ของโปรเจกต์เป็น `Asia/Bangkok`
-- [ ] ตั้ง Time-driven Trigger ให้ `dailyMaintenanceJob` รันทุกวัน
+- [ ] ตั้ง pg_cron ให้ `fn_mark_overdue()` รันทุกวัน — ดู `DATABASE_GUIDE.md` หัวข้อ 9
+      **ถ้าไม่ตั้ง คำขอที่เลยกำหนดคืนจะไม่เปลี่ยนเป็น `overdue` เอง**
+      และรายงานค้างคืนจะไม่ตรงกับความจริง
+- [ ] ตั้ง GitHub Pages > Source เป็น **GitHub Actions** และตรวจว่า deploy สำเร็จ
+- [ ] ตรวจว่าหน้าเว็บแสดงเวลาเป็น `Asia/Bangkok` ถูกต้องแม้เครื่องผู้ใช้
+      ตั้งเขตเวลาอื่น (โค้ดตรึง timeZone ไว้ใน `js/utils.js` ไม่ได้อ่านจากเครื่อง)
 - [ ] ทดสอบบนมือถือ แท็บเล็ต และคอมพิวเตอร์จริง
 - [ ] ทดสอบ Light Mode และ Dark Mode
 - [ ] ทดสอบว่าวันที่แสดงเป็น พ.ศ. ถูกต้อง และฐานข้อมูลเก็บเป็น ค.ศ.
 - [ ] ทดสอบ Logout แล้วกด Back ของเบราว์เซอร์ ต้องไม่เห็นข้อมูลเดิม
+- [ ] ทดสอบว่าหลัง Logout แล้ว token ไม่ค้างใน localStorage
+      (`localStorage` ของ supabase-js ควรว่าง)
 - [ ] นำเข้าทะเบียนอุปกรณ์จริงด้วย CSV และตรวจความถูกต้องของจำนวน
 - [ ] แก้ข้อมูลห้องตัวอย่างให้ตรงกับข้อมูลจริง หรือลบทิ้ง
 - [ ] อบรมผู้ใช้แต่ละบทบาทตาม `USER_MANUAL.md`
@@ -139,7 +253,9 @@
 | เรื่อง | สถานะ |
 |---|---|
 | การจองซ้อนกับระบบเดิมของวิทยาลัย | **ป้องกันไม่ได้** ต้องใช้กระบวนการของคน (ข้อ 1) |
-| ผู้มีสิทธิ์แก้ไขโปรเจกต์ Apps Script อ่าน service_role key ได้ | **ป้องกันไม่ได้** ต้องจำกัดสิทธิ์ (ข้อ 3) |
+| ผู้มีสิทธิ์เข้า Supabase project อ่าน secret key ได้ | **ป้องกันไม่ได้** ต้องจำกัดสิทธิ์ (ข้อ 3) |
+| ผู้ที่ push ขึ้น `main` ได้ เปลี่ยนหน้าเว็บที่ผู้ใช้ทุกคนเห็นได้ทันที | **ป้องกันไม่ได้ด้วยโค้ด** ต้องตั้ง Branch protection (ข้อ 3) |
+| การปรับจำนวนอุปกรณ์ (`qty_total`) ยังทำ read-modify-write ที่หน้าเว็บ | **เป็นงานค้าง** ถ้าเจ้าหน้าที่สองคนแก้พร้อมกัน ยอดคงเหลืออาจคลาด ควรย้ายไปเป็น `api_*` |
 | การส่งแจ้งเตือนทาง Email หรือ LINE | **ยังไม่ได้ทำ** มีแต่การแจ้งเตือนในแอป |
 | การชำระค่าปรับออนไลน์ | **ไม่อยู่ในขอบเขต** บันทึกเป็นข้อมูลเท่านั้น |
 | การแนบไฟล์เอกสาร | โครงสร้างตารางรองรับ แต่ยังไม่มีหน้าอัปโหลด |

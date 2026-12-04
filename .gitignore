@@ -1,5 +1,7 @@
 # ===== ความลับ — ห้าม commit เด็ดขาด =====
-# ค่าเหล่านี้ต้องอยู่ใน Script Properties ของ Apps Script เท่านั้น
+# repo นี้เป็น public สิ่งที่ commit ลงไปถือว่าเปิดเผยทันที
+# หมายเหตุ: js/config.js "ต้อง" commit เพราะมีแต่ publishable key กับ Project URL
+#           ซึ่งเปิดเผยได้โดยการออกแบบ ดู SECURITY.md
 .env
 .env.*
 *.key
@@ -8,9 +10,19 @@ secrets.json
 credentials.json
 service-account*.json
 
-# clasp — มี scriptId ซึ่งผูกกับโปรเจกต์เฉพาะเครื่อง
+# clasp — เลิกใช้ Apps Script แล้ว แต่คงกฎไว้กันไฟล์เก่าหลุดขึ้น repo สาธารณะ
+# .clasprc.json มี access token ของบัญชี Google จริง
 .clasp.json
 .clasprc.json
+
+# ===== ข้อมูลส่วนบุคคล — ห้ามขึ้น repo และห้ามขึ้นเว็บ =====
+# ไฟล์นำเข้าทะเบียนอุปกรณ์หรือรายชื่อที่กรอกข้อมูลจริงแล้ว
+*.csv
+*.xlsx
+*.xls
+ข้อมูล/
+data/
+!templates/*.csv
 
 # ===== ไฟล์ระบบปฏิบัติการ =====
 Thumbs.db
@@ -27,3 +39,4 @@ npm-debug.log*
 *.tmp
 *.bak
 *~
+_site/

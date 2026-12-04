@@ -4,31 +4,42 @@
 **วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ**
 
 จองห้องปฏิบัติการพยาบาลพร้อมการอนุมัติหลายระดับ และบริหารการยืม–คืนอุปกรณ์
-พัฒนาเป็น Google Apps Script Web App ต่อกับ Supabase PostgreSQL
+เป็นหน้าเว็บแบบ static บน GitHub Pages ต่อกับ Supabase PostgreSQL โดยตรง
 
 ---
 
 ## สถาปัตยกรรม
 
 ```
-Browser (HtmlService)
-      │  google.script.run
+Browser (GitHub Pages — static HTML/CSS/JS)
+      │  supabase-js : publishable key + JWT ของผู้ล็อกอิน
       ▼
-Google Apps Script  ── ยืนยันตัวตน + ตรวจสิทธิ์ + Validate + Audit
-      │  UrlFetchApp + secret key (Script Properties)
-      ▼
-Supabase PostgreSQL ── Constraint / RPC / Trigger (ชั้นความถูกต้องของข้อมูล)
+Supabase PostgreSQL
+      ├── Supabase Auth + Google OAuth   ยืนยันตัวตน (@bcn.ac.th)
+      ├── RLS policy 62 ข้อ / 31 ตาราง   เห็นแถวไหนได้
+      ├── ฟังก์ชัน api_* (SECURITY DEFINER) ทำรายการอะไรได้
+      ├── Constraint / Trigger            กันจองซ้อน กันสต็อกติดลบ
+      └── audit_logs (append-only)        ร่องรอยที่แก้และลบไม่ได้
 ```
 
-| ชั้น | รับผิดชอบ |
-|---|---|
-| Browser | แสดงผลและความสะดวก **ไม่ใช่ชั้นความปลอดภัย** |
-| Apps Script | ยืนยันตัวตน Google Workspace, ตรวจสิทธิ์, บันทึก Audit Log |
-| PostgreSQL | กันจองซ้อน, กันสต็อกติดลบ, บังคับลำดับอนุมัติ, Audit Log แก้ไม่ได้ |
+**ไม่มีชั้นเซิร์ฟเวอร์ที่เชื่อถือได้** นี่คือข้อที่ต่างจากสถาปัตยกรรมเดิมมากที่สุด
+ทุกค่าที่ส่งจากหน้าเว็บถือว่าปลอมได้ทั้งหมด ตัวตนที่เชื่อถือได้มีเพียง `auth.uid()`
+ซึ่ง Supabase Auth เป็นผู้รับรอง
 
-**การยืนยันตัวตน** ใช้ `Session.getActiveUser().getEmail()` ร่วมกับการ Deploy แบบ
-`Execute as: User accessing` + `Who has access: โดเมนของวิทยาลัย`
-จึงจำกัดเฉพาะบัญชี `@bcn.ac.th` โดยไม่ต้องมี Google OAuth Client ID
+| ชั้น | รับผิดชอบ | เป็นชั้นความปลอดภัยไหม |
+|---|---|---|
+| Browser (`js/`) | แสดงผล ตรวจค่าให้ผู้ใช้กรอกถูก ซ่อนเมนูตามสิทธิ์ | **ไม่ใช่** ผู้ใช้แก้ได้ทั้งหมด |
+| Supabase Auth | ยืนยันว่าเป็นบัญชี `@bcn.ac.th` จริง | ใช่ |
+| RLS + `api_*` | ตรวจสิทธิ์ทุกครั้งที่อ่านและเขียน | ใช่ ด่านเดียวที่เหลือ |
+| Constraint / Trigger | ความถูกต้องของข้อมูลและ audit | ใช่ |
+
+**การยืนยันตัวตน** ใช้ Supabase Auth + Google OAuth
+พารามิเตอร์ `hd=bcn.ac.th` ที่ส่งไปกับคำขอ OAuth เป็นเพียงตัวช่วยกรองบัญชีในหน้าจอ
+ผู้ใช้แก้ URL ข้ามได้ **ด่านจริงคือ trigger `lab.handle_new_auth_user()`**
+ซึ่งปฏิเสธการสร้างบัญชีของอีเมลนอกโดเมนที่ชั้นฐานข้อมูล
+
+บัญชีใหม่ที่ล็อกอินครั้งแรกได้สถานะ `pending` และยังไม่มีบทบาทใด ๆ
+ผู้ดูแลระบบต้องเปลี่ยนเป็น `active` และกำหนดบทบาทก่อนจึงจะใช้งานได้ (invite-first)
 
 ---
 
@@ -36,8 +47,11 @@ Supabase PostgreSQL ── Constraint / RPC / Trigger (ชั้นความ�
 
 | โฟลเดอร์ | เนื้อหา |
 |---|---|
-| `database/` | `BCNB_LABs_supabase.sql` — Schema, RPC, Trigger, RLS, Seed ครบในไฟล์เดียว |
-| `gas/` | โค้ด Apps Script ทั้งหมด (15 `.gs` + 11 `.html` + `appsscript.json`) |
+| `database/BCNB_LABs_supabase.sql` | Schema 33 ตาราง, Constraint, Trigger, `fn_*`, Seed |
+| `database/BCNB_LABs_security.sql` | schema `lab`, RLS policy, `api_*`, audit trigger — **ต้องรันต่อจากไฟล์แรก** |
+| `database/BCNB_LABs_security_test.sql` | ชุดทดสอบสิทธิ์ 60 ข้อ สำหรับ PostgreSQL ที่ไม่มี Supabase Auth |
+| `index.html` · `css/` · `js/` | หน้าเว็บ static ที่ deploy ขึ้น GitHub Pages |
+| `js/config.js` | Supabase URL + publishable key (เปิดเผยได้โดยการออกแบบ) |
 | `docs/` | คู่มือติดตั้ง ใช้งาน ทดสอบ และ Security Checklist |
 | `templates/` | เทมเพลต CSV สำหรับนำเข้าทะเบียนอุปกรณ์ |
 
@@ -47,7 +61,7 @@ Supabase PostgreSQL ── Constraint / RPC / Trigger (ชั้นความ�
 |---|---|
 | ภาพรวมและข้อจำกัดของระบบ | [`docs/README.md`](docs/README.md) |
 | ติดตั้งฐานข้อมูล + ER Diagram | [`docs/DATABASE_GUIDE.md`](docs/DATABASE_GUIDE.md) |
-| ติดตั้งและ Deploy Apps Script | [`docs/GAS_SETUP_GUIDE.md`](docs/GAS_SETUP_GUIDE.md) |
+| ตั้งค่า Supabase Auth + Google OAuth และ GitHub Pages | [`docs/DEPLOY_GUIDE.md`](docs/DEPLOY_GUIDE.md) |
 | ตารางสิทธิ์แต่ละบทบาท | [`docs/PERMISSION_MATRIX.md`](docs/PERMISSION_MATRIX.md) |
 | Workflow การอนุมัติ | [`docs/WORKFLOW.md`](docs/WORKFLOW.md) |
 | คู่มือผู้ใช้ / ผู้ดูแลระบบ | [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) · [`docs/ADMIN_MANUAL.md`](docs/ADMIN_MANUAL.md) |
@@ -56,38 +70,27 @@ Supabase PostgreSQL ── Constraint / RPC / Trigger (ชั้นความ�
 
 ---
 
-## สิ่งที่ต้องตั้งค่าเอง (ไม่มีอยู่ใน repository นี้)
+## สิ่งที่ต้องตั้งค่าเอง
 
-ระบบไม่มีค่า Secret ใดฝังในโค้ด ต้องตั้งที่ **Apps Script > Project Settings > Script Properties**
+แก้ `js/config.js` สองค่า
 
-| Property | คำอธิบาย | บังคับ |
+| ค่า | หาได้จาก | commit ลง repo ได้ไหม |
 |---|---|---|
-| `SUPABASE_URL` | Project URL ของ Supabase | ใช่ |
-| `SUPABASE_SERVICE_ROLE_KEY` | secret key (`sb_secret_...`) หรือ legacy `service_role` | ใช่ |
-| `ALLOWED_DOMAINS` | ค่าเริ่มต้น `bcn.ac.th` | ไม่ |
-| `SESSION_HOURS` | ค่าเริ่มต้น `8` | ไม่ |
-| `DEBUG_MODE` | `true` เฉพาะตอนแก้ปัญหา | ไม่ |
+| `SUPABASE_URL` | Supabase > Settings > API > Project URL | ได้ |
+| `SUPABASE_KEY` | Supabase > Settings > API Keys > **publishable** key | ได้ |
 
+**ห้ามใส่ secret key (`sb_secret_...`) หรือ legacy `service_role` ลงไฟล์นี้เด็ดขาด**
+คีย์นั้นข้าม RLS ได้ทั้งฐานข้อมูล และ repo นี้เป็น public
 อ่าน [`SECURITY.md`](SECURITY.md) ก่อน commit ทุกครั้ง
 
 ---
 
-## พัฒนาต่อด้วย clasp (ไม่บังคับ)
+## Deploy
 
-ซิงก์โค้ดระหว่าง repo นี้กับ Apps Script โดยไม่ต้องคัดลอกวางทีละไฟล์
+push ขึ้น `main` แล้ว GitHub Actions deploy ให้เองที่ `.github/workflows/deploy.yml`
+ตั้ง Settings > Pages > Source เป็น **GitHub Actions**
 
-```bash
-npm install -g @google/clasp
-clasp login
-
-cp .clasp.json.example .clasp.json
-# แก้ scriptId ในไฟล์ (หาได้จาก Apps Script > Project Settings > IDs)
-
-clasp push     # ส่งโค้ดจาก repo ขึ้น Apps Script
-clasp pull     # ดึงโค้ดจาก Apps Script ลง repo
-```
-
-`.clasp.json` อยู่ใน `.gitignore` เพราะ scriptId ผูกกับโปรเจกต์เฉพาะเครื่อง
+การ push ขึ้น `main` คือการ deploy ทันที ควรตั้ง Branch protection ไว้
 
 ---
 
@@ -95,14 +98,17 @@ clasp pull     # ดึงโค้ดจาก Apps Script ลง repo
 
 | ส่วน | สถานะ |
 |---|---|
-| ฐานข้อมูล | รันบน PostgreSQL 16 จริง — 33 ตาราง, RLS ครบทุกตาราง, ทดสอบ 20 กรณีผ่านทั้งหมด |
+| ฐานข้อมูล (schema) | รันบน PostgreSQL 16 จริง — 33 ตาราง, 195 constraint, ทดสอบ 20 กรณีผ่านทั้งหมด |
+| ฐานข้อมูล (สิทธิ์) | รันบน PostgreSQL 16 จริง — RLS 62 policy, ทดสอบ 60 กรณีผ่านทั้งหมด |
 | Frontend | ทดสอบระดับ DOM 31 รายการ ผ่านทั้งหมด ไม่มี JavaScript error |
-| Backend (GAS) | ตรวจ syntax และความสอดคล้องของ API 39 ตัวครบ **ยังไม่ได้รันกับ Supabase จริง** |
-| การยืนยันตัวตนจริง | **ยังไม่ได้ทดสอบ** ต้องทำตาม `docs/TEST_CASES.md` ส่วนที่ 1 |
+| Supabase Auth + Google OAuth จริง | **ยังไม่ได้ทดสอบ** ต้องทำตาม `docs/TEST_CASES.md` ส่วนที่ 1 |
+| หน้าเว็บต่อ Supabase project จริง | **ยังไม่ได้ทดสอบ** |
 
 กรณีทดสอบที่สำคัญซึ่งผ่านแล้ว: กันการจองซ้อนแบบ race condition (`EXCLUDE USING gist`),
-กันสต็อกติดลบและการจ่ายซ้ำ (`SELECT ... FOR UPDATE`), กันการอนุมัติข้ามสิทธิ์,
-บังคับให้อาจารย์รับรองคำขอนักศึกษาก่อน, Audit Log แก้ไขไม่ได้
+กันสต็อกติดลบและการจ่ายซ้ำ (`SELECT ... FOR UPDATE`), อีเมลนอกโดเมนสมัครไม่ได้,
+บัญชี `pending` มองไม่เห็นข้อมูลใด, อาจารย์คนอื่นมองคำขอข้ามกันไม่ได้,
+ผู้มีสิทธิ์ `user.manage` ยกตัวเองเป็น admin ไม่ได้, เรียก `fn_*` ตรง ๆ ไม่ได้,
+Audit Log แก้ไขและลบไม่ได้
 
 ---
 
@@ -113,7 +119,12 @@ clasp pull     # ดึงโค้ดจาก Apps Script ลง repo
    ต้องจัดการด้วยกระบวนการ — ดู `docs/SECURITY_CHECKLIST.md` ข้อ 1
 2. **แจ้งเตือนภายในแอปเท่านั้น** ยังไม่ได้เชื่อม Email หรือ LINE
 3. **บัญชีนักศึกษายังปิดอยู่** รอนโยบายของวิทยาลัย
-4. **ผู้มีสิทธิ์แก้ไขโปรเจกต์ Apps Script อ่าน secret key ได้** จึงต้องจำกัดสิทธิ์ Editor
+4. **repo เป็น public** เพราะ GitHub Pages แผนฟรีต้องการ repo แบบ public
+   ความปลอดภัยไม่พึ่งการปิดโค้ด แต่ถ้าหลุดความลับลงไปแม้ครั้งเดียว
+   ต้องถือว่ารั่วแล้วและ rotate key ทันที ไม่ใช่แค่ลบ commit
+5. **การปรับจำนวนอุปกรณ์ (`qty_total`) ยังทำแบบ read-modify-write ที่หน้าเว็บ**
+   ถ้าเจ้าหน้าที่สองคนแก้พร้อมกัน ยอดคงเหลืออาจคลาด — ดู `docs/SECURITY_CHECKLIST.md`
+6. **`fn_mark_overdue()` ยังต้องเรียกด้วยมือ** ควรตั้ง pg_cron ให้ทำงานอัตโนมัติ
 
 ---
 

@@ -1,0 +1,123 @@
+# =============================================================
+# deploy.yml — นำหน้าเว็บขึ้น GitHub Pages
+# -------------------------------------------------------------
+# ต้องตั้ง Settings > Pages > Source = GitHub Actions
+# ถ้าตั้งเป็น branch ไฟล์ทั้ง repo จะถูกเสิร์ฟรวมทั้ง database/ และ docs/
+# โดยไม่ผ่านการกรองในไฟล์นี้
+#
+# push ขึ้น main คือการ deploy ทันที ควรตั้ง Branch protection ไว้
+# =============================================================
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------------------------------------------------------
+      # ด่านที่ 1 กันความลับหลุดขึ้นเว็บ
+      # ทำที่นี่อีกชั้นเพราะ pre-commit hook อยู่ใน .git/hooks
+      # ซึ่ง git ไม่ติดตาม จึงไม่ติดมากับการ clone
+      # เครื่องที่ไม่ได้ติดตั้ง hook จึง commit ความลับขึ้นมาได้
+      # ---------------------------------------------------------
+      - name: ตรวจว่าไม่มี secret key หรือ JWT ในซอร์ส
+        run: |
+          set -e
+          PATTERN='sb_secret_[A-Za-z0-9_-]{10,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}|SUPABASE_SERVICE_ROLE_KEY=|"role":"service_role"|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+          if grep -rIEn "$PATTERN" --exclude-dir=.git --exclude-dir=.github . ; then
+            echo "::error::พบสิ่งที่ดูเหมือน secret key ในซอร์ส หยุด deploy"
+            echo "::error::ถ้าหลุดขึ้น repo แล้ว ต้อง revoke key ที่ Supabase ก่อน แล้วค่อยลบจากประวัติ"
+            exit 1
+          fi
+          echo "ผ่าน ไม่พบ secret key"
+
+      - name: ตรวจว่า config.js ใช้คีย์ชนิด publishable
+        run: |
+          set -e
+          if ! grep -qE "SUPABASE_KEY: *'sb_publishable_" js/config.js; then
+            echo "::error::js/config.js ต้องใช้คีย์ชนิด publishable (sb_publishable_...) เท่านั้น"
+            echo "::error::ยังไม่ได้ตั้งค่า หรือใส่คีย์ผิดชนิด"
+            exit 1
+          fi
+          echo "ผ่าน ใช้คีย์ชนิด publishable"
+
+      # ---------------------------------------------------------
+      # ด่านที่ 2 กันข้อมูลส่วนบุคคลหลุดขึ้นเว็บ
+      # ไฟล์ที่มีรายชื่อบุคลากรหรือนักศึกษาต้องอยู่ในฐานข้อมูลเท่านั้น
+      # ---------------------------------------------------------
+      - name: ตรวจว่าไม่มีไฟล์ข้อมูลนอกโฟลเดอร์ templates
+        run: |
+          set -e
+          FOUND=$(find . -path ./.git -prune -o -path ./templates -prune -o \
+                  \( -iname '*.csv' -o -iname '*.xlsx' -o -iname '*.xls' \) -print)
+          if [ -n "$FOUND" ]; then
+            echo "::error::พบไฟล์ข้อมูลที่อาจมีรายชื่อบุคคล หยุด deploy"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "ผ่าน ไม่พบไฟล์ข้อมูล"
+
+      - name: ตรวจ syntax ของ JavaScript ทุกไฟล์
+        run: |
+          set -e
+          find js -name '*.js' -print0 | xargs -0 -n1 node --check
+          echo "ผ่าน syntax ถูกต้องทุกไฟล์"
+
+      # ---------------------------------------------------------
+      # ประกอบไฟล์ที่จะขึ้นเว็บ
+      # ไม่เอา database/ และ docs/ ขึ้นไป ไม่ใช่เพราะเป็นความลับ
+      # (repo เป็น public อยู่แล้ว) แต่เพื่อไม่ให้เว็บเสิร์ฟไฟล์ SQL
+      # ซึ่งไม่มีเหตุให้ผู้ใช้ดาวน์โหลดจากหน้าเว็บ
+      # ---------------------------------------------------------
+      - name: ประกอบไฟล์สำหรับเสิร์ฟ
+        run: |
+          set -e
+          mkdir -p _site
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' \
+                   --exclude 'database' --exclude 'docs' --exclude 'templates' \
+                   --exclude 'node_modules' --exclude '*.csv' --exclude '*.xlsx' --exclude '*.xls' \
+                   --exclude '*.md' \
+                   ./ _site/
+          # .nojekyll กัน GitHub Pages ประมวลผลไฟล์ด้วย Jekyll
+          # ซึ่งจะทิ้งไฟล์และโฟลเดอร์ที่ขึ้นต้นด้วย _ ไป
+          touch _site/.nojekyll
+          ls -R _site | head -40
+
+      # แทนที่ ?v=dev ด้วย commit จริง เพื่อให้เบราว์เซอร์โหลดไฟล์ใหม่
+      # ไม่เช่นนั้นผู้ใช้จะยังเห็นเวอร์ชันเก่าจาก cache หลัง deploy
+      - name: ตั้งเลขเวอร์ชันของไฟล์ static
+        run: |
+          set -e
+          SHA="${GITHUB_SHA:0:7}"
+          find _site -name '*.html' -print0 | \
+            xargs -0 sed -i "s/[?]v=[A-Za-z0-9._-]*/?v=${SHA}/g"
+          echo "ตั้งเป็น ?v=${SHA}"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

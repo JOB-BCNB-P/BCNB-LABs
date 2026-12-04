@@ -2,35 +2,55 @@
 ## ระบบบริหารจัดการห้องปฏิบัติการและอุปกรณ์ วิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ
 
 ระบบศูนย์กลางสำหรับจองห้องปฏิบัติการพยาบาล อนุมัติหลายระดับ และบริหารการยืม–คืนอุปกรณ์
-พัฒนาเป็น Google Apps Script Web App ต่อกับฐานข้อมูล Supabase PostgreSQL
+เป็นหน้าเว็บแบบ static บน GitHub Pages ต่อกับฐานข้อมูล Supabase PostgreSQL โดยตรง
 
 ---
 
 ## 1. สถาปัตยกรรม
 
 ```
-Browser (HTML/CSS/JS ใน HtmlService)
-        │  google.script.run
+Browser (static HTML/CSS/JS บน GitHub Pages)
+        │  supabase-js : publishable key + JWT ของผู้ล็อกอิน
         ▼
-Google Apps Script  ── ด่านตรวจตัวตน + สิทธิ์ + Validate + Audit
-        │  UrlFetchApp + service_role key (เก็บใน Script Properties)
-        ▼
-Supabase PostgreSQL ── ด่านความถูกต้องของข้อมูล (Constraint / RPC / Trigger)
+Supabase PostgreSQL
+        ├── Supabase Auth + Google OAuth    ด่านตัวตน
+        ├── RLS policy 62 ข้อ / 31 ตาราง    ด่านสิทธิ์ (เห็นแถวไหนได้)
+        ├── ฟังก์ชัน api_* (SECURITY DEFINER) ด่านสิทธิ์ (ทำรายการอะไรได้)
+        ├── Constraint / Trigger             ด่านความถูกต้องของข้อมูล
+        └── audit_logs (append-only)         ร่องรอยที่แก้และลบไม่ได้
 ```
 
-หลักการที่ยึดตลอดทั้งระบบ
+### ข้อที่ต่างจากสถาปัตยกรรมเดิมมากที่สุด
 
-| ชั้น | รับผิดชอบ |
-|---|---|
-| Browser | แสดงผลและความสะดวกในการใช้งาน **ไม่ใช่** ชั้นความปลอดภัย |
-| Google Apps Script | ยืนยันตัวตน ตรวจสิทธิ์ ตรวจข้อมูล บันทึก Audit Log |
-| PostgreSQL | กันจองซ้อน กันสต็อกติดลบ บังคับลำดับอนุมัติ บังคับ Audit Log แก้ไขไม่ได้ |
+เดิมระบบรันบน Google Apps Script ซึ่งเป็นเซิร์ฟเวอร์ที่ผู้ใช้แก้ไม่ได้
+ด่านสิทธิ์จึงอยู่ที่นั่น และฐานข้อมูลรับหน้าที่เฉพาะความถูกต้องของข้อมูล
 
-สิ่งสำคัญที่ **ไม่** พึ่งชั้นใดชั้นเดียว
+ตอนนี้**ไม่มีชั้นเซิร์ฟเวอร์ที่เชื่อถือได้อีกต่อไป** โค้ดทุกบรรทัดใน `js/`
+รันในเครื่องผู้ใช้ และผู้ใช้เปิด DevTools แก้ได้ทันที ผลที่ตามมามีสามข้อ
+ซึ่งเป็นหัวใจของการออกแบบใหม่ทั้งหมด
+
+1. **ทุกค่าที่ส่งจากหน้าเว็บถือว่าปลอมได้** ตัวตนที่เชื่อถือได้มีเพียง `auth.uid()`
+   ซึ่ง Supabase Auth เป็นผู้รับรอง ฟังก์ชัน `api_*` จึงไม่รับพารามิเตอร์
+   ชนิด `p_actor` หรือ `p_is_admin` จากผู้เรียก แต่หาค่าเองจาก `auth.uid()`
+2. **ฟังก์ชัน `fn_*` เดิมถูกปิดการเรียกจากหน้าเว็บทั้งหมด** เพราะรับ `p_actor`
+   แล้วเชื่อค่านั้น ซึ่งปลอดภัยตอนที่ Apps Script เป็นผู้เรียกรายเดียว
+   แต่กลายเป็นช่องปลอมตัวตนทันทีที่ browser เรียกได้
+3. **การซ่อนเมนูและปุ่มตามสิทธิ์เป็นเรื่องประสบการณ์ใช้งาน ไม่ใช่ความปลอดภัย**
+   ทุกการกระทำถูกตรวจซ้ำที่ฐานข้อมูลเสมอ
+
+| ชั้น | รับผิดชอบ | เป็นชั้นความปลอดภัยไหม |
+|---|---|---|
+| Browser (`js/`) | แสดงผล ตรวจค่าให้ผู้ใช้กรอกถูก ซ่อนเมนู | **ไม่ใช่** |
+| Supabase Auth | ยืนยันว่าเป็นบัญชี `@bcn.ac.th` จริง | ใช่ |
+| RLS + `api_*` | ตรวจสิทธิ์ทุกครั้งที่อ่านและเขียน | ใช่ ด่านเดียวที่เหลือ |
+| Constraint / Trigger | ความถูกต้องของข้อมูลและ audit | ใช่ |
+
+### สิ่งสำคัญที่ไม่พึ่งชั้นใดชั้นเดียว
 
 - **การจองซ้อน** กันด้วย `EXCLUDE USING gist` ที่ฐานข้อมูล ไม่ใช่การตรวจด้วย JavaScript
 - **สต็อกติดลบ** กันด้วย `CHECK (qty_available >= 0)` + `SELECT ... FOR UPDATE` ใน RPC
-- **การอนุมัติแทนผู้อื่น** กันทั้งที่ GAS และตรวจซ้ำในฟังก์ชันฐานข้อมูล
+- **การอนุมัติแทนผู้อื่น** กันทั้งที่ `api_*` และตรวจซ้ำในฟังก์ชัน `fn_decide_*`
+- **การเข้าถึงข้อมูลผู้อื่น** กันที่ RLS จึงกันได้แม้หน้าเว็บถูกแก้
 
 ---
 
@@ -38,30 +58,29 @@ Supabase PostgreSQL ── ด่านความถูกต้องขอ�
 
 ```
 BCNB-LABs/
+├─ index.html                      โครงหน้าเว็บ (shell + login)
+├─ css/styles.css                  CSS ทั้งหมด (Glassmorphism + Light/Dark + Responsive)
+├─ js/
+│  ├─ config.js                    Supabase URL + publishable key (เปิดเผยได้)
+│  ├─ auth.js                      Supabase Auth + Google OAuth
+│  ├─ sb.js                        ชั้นเชื่อมต่อ PostgREST / RPC
+│  ├─ utils.js                     ตัวตรวจค่า และวันที่ไทย (พ.ศ. / Asia/Bangkok)
+│  ├─ authz.js                     บทบาท สิทธิ์ และเมนู (UX เท่านั้น)
+│  ├─ ui.js                        ไอคอนและคอมโพเนนต์ที่ใช้ซ้ำ
+│  ├─ app.js                       แกน SPA (router, theme, session)
+│  ├─ domain/                      ตรรกะแต่ละโมดูล (rooms, bookings, equipment, borrow, ...)
+│  └─ pages/                       หน้าแต่ละโมดูล
 ├─ database/
-│  └─ BCNB_LABs_supabase.sql     SQL ครบทั้งระบบ (Schema + RPC + Trigger + RLS + Seed)
-├─ gas/                           โค้ด Google Apps Script ทั้งหมด (คัดลอกไปวางใน Editor)
-│  ├─ Code.gs        doGet, routing และ API ทั้งหมดที่ Browser เรียกได้
-│  ├─ Config.gs      อ่าน Script Properties
-│  ├─ Auth.gs        ยืนยันตัวตน Google + Session ของแอป
-│  ├─ Authorization.gs  ตรวจบทบาทและสิทธิ์
-│  ├─ Supabase.gs    เรียก Supabase REST / RPC
-│  ├─ Utils.gs       Response, Validation, วันที่ไทย
-│  ├─ Audit.gs       บันทึกประวัติ
-│  ├─ Dashboard.gs / Rooms.gs / Bookings.gs / Equipment.gs
-│  ├─ BorrowReturn.gs / Reports.gs / Notifications.gs / Admin.gs
-│  ├─ Index.html     โครงหน้าเว็บ
-│  ├─ Styles.html    CSS ทั้งหมด (Glassmorphism + Light/Dark + Responsive)
-│  ├─ Components.html  ไอคอนและคอมโพเนนต์ที่ใช้ซ้ำ
-│  ├─ Scripts.html   แกน SPA (router, api, theme, session)
-│  ├─ Login.html     หน้าเข้าสู่ระบบ
-│  └─ Page_*.html    หน้าแต่ละโมดูล
+│  ├─ BCNB_LABs_supabase.sql       Schema 33 ตาราง + Constraint + Trigger + fn_* + Seed
+│  ├─ BCNB_LABs_security.sql       schema lab + RLS 62 policy + api_* + audit trigger
+│  └─ BCNB_LABs_security_test.sql  ชุดทดสอบสิทธิ์ 60 ข้อ
+├─ .github/workflows/deploy.yml    deploy ขึ้น GitHub Pages
 ├─ templates/
 │  └─ equipment_import_template.csv
 └─ docs/
    ├─ README.md              ไฟล์นี้
    ├─ DATABASE_GUIDE.md      วิธีสร้างฐานข้อมูล + ER Diagram
-   ├─ GAS_SETUP_GUIDE.md     วิธีสร้างโปรเจกต์และ Deploy
+   ├─ DEPLOY_GUIDE.md        ตั้งค่า Google OAuth และ GitHub Pages
    ├─ PERMISSION_MATRIX.md   ตารางสิทธิ์
    ├─ WORKFLOW.md            Workflow จองห้องและยืม–คืน
    ├─ USER_MANUAL.md         คู่มือผู้ใช้แยกตามบทบาท
@@ -76,32 +95,39 @@ BCNB-LABs/
 
 | ลำดับ | สิ่งที่ต้องทำ | คู่มือ |
 |---|---|---|
-| 1 | สร้าง Supabase project และ Run `BCNB_LABs_supabase.sql` | `DATABASE_GUIDE.md` |
-| 2 | แก้อีเมลผู้ดูแลระบบในหัวข้อ 14 ของไฟล์ SQL **ก่อน** Run | `DATABASE_GUIDE.md` |
-| 3 | สร้างโปรเจกต์ Apps Script และวางไฟล์ทั้งหมดในโฟลเดอร์ `gas/` | `GAS_SETUP_GUIDE.md` |
-| 4 | ตั้ง Script Properties: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | `GAS_SETUP_GUIDE.md` |
-| 5 | ตั้ง Timezone ของโปรเจกต์เป็น `Asia/Bangkok` | `GAS_SETUP_GUIDE.md` |
-| 6 | Deploy เป็น Web App: **Execute as: User accessing** + **Who has access: bcn.ac.th** | `GAS_SETUP_GUIDE.md` |
-| 7 | ตั้ง Time-driven Trigger รายวันให้ `dailyMaintenanceJob` | `GAS_SETUP_GUIDE.md` |
-| 8 | ทดสอบตาม `TEST_CASES.md` และตรวจ `SECURITY_CHECKLIST.md` | — |
+| 1 | สร้าง Supabase project | `DATABASE_GUIDE.md` |
+| 2 | แก้อีเมลผู้ดูแลระบบในหัวข้อ 14 ของ `BCNB_LABs_supabase.sql` **ก่อน** Run | `DATABASE_GUIDE.md` |
+| 3 | Run `BCNB_LABs_supabase.sql` | `DATABASE_GUIDE.md` |
+| 4 | Run `BCNB_LABs_security.sql` **ต่อทันที — ข้ามไม่ได้** | `DATABASE_GUIDE.md` |
+| 5 | ตั้ง Google OAuth provider และ Redirect URLs ใน Supabase | `DEPLOY_GUIDE.md` |
+| 6 | ใส่ Project URL และ **publishable** key ใน `js/config.js` | `DEPLOY_GUIDE.md` |
+| 7 | เปิด GitHub Pages ด้วย Source = **GitHub Actions** แล้ว push ขึ้น `main` | `DEPLOY_GUIDE.md` |
+| 8 | ตั้ง pg_cron ให้ `fn_mark_overdue()` รันทุกวัน | `DATABASE_GUIDE.md` |
+| 9 | ทดสอบตาม `TEST_CASES.md` และตรวจ `SECURITY_CHECKLIST.md` | — |
+
+> **ข้อ 4 เป็นข้อที่พลาดแล้วเสียหายที่สุด** ถ้ารันแต่ไฟล์แรก ระบบจะล็อกอินได้
+> แต่มองไม่เห็นข้อมูลใดเลย เพราะ RLS เปิดอยู่โดยไม่มี policy
+> อาการนี้ดูเหมือนระบบพัง และวิธีแก้ที่ผิดคือการเขียน policy `USING (true)` เอง
+> ซึ่งเท่ากับเปิดฐานข้อมูลทั้งหมดให้ทุกคนที่ล็อกอินได้ — ให้รันไฟล์ที่สองเท่านั้น
 
 ---
 
 ## 4. สิ่งที่ต้องตั้งค่าเองทั้งหมด
 
-ระบบ **ไม่มี** ค่า Secret ใดฝังอยู่ในโค้ด ผู้ติดตั้งต้องกำหนดค่าเหล่านี้เอง
+| ค่า | ตั้งที่ไหน | commit ลง repo ได้ไหม | บังคับ |
+|---|---|---|---|
+| `SUPABASE_URL` | `js/config.js` | ได้ | ใช่ |
+| `SUPABASE_KEY` (**publishable** `sb_publishable_...`) | `js/config.js` | ได้ | ใช่ |
+| `ALLOWED_DOMAIN` | `js/config.js` (ค่าเริ่มต้น `bcn.ac.th`) | ได้ | ไม่ |
+| Google OAuth Client ID / Secret | Supabase > Authentication > Providers | **ไม่** | ใช่ |
+| Site URL และ Redirect URLs | Supabase > Authentication > URL Configuration | — | ใช่ |
+| อีเมลผู้ดูแลระบบคนแรก | หัวข้อ 14 ในไฟล์ SQL | ได้ | ใช่ |
+| ข้อมูลอาคาร/ห้องจริง | หน้า **รายการห้องปฏิบัติการ** หรือแก้ Seed ในไฟล์ SQL | ได้ | ใช่ |
+| ผู้อนุมัติแต่ละขั้น | กำหนดผ่าน **บทบาท** ในหน้าผู้ใช้และบทบาท | — | ใช่ |
+| ทะเบียนอุปกรณ์ | นำเข้าด้วย CSV (`templates/equipment_import_template.csv`) | **ไม่** | ใช่ |
 
-| ค่า | ตั้งที่ไหน | บังคับ |
-|---|---|---|
-| `SUPABASE_URL` | Apps Script > Project Settings > Script Properties | ใช่ |
-| `SUPABASE_SERVICE_ROLE_KEY` | เช่นเดียวกัน | ใช่ |
-| `ALLOWED_DOMAINS` | เช่นเดียวกัน (ไม่ตั้งจะใช้ `bcn.ac.th`) | ไม่ |
-| `SESSION_HOURS` | เช่นเดียวกัน (ค่าเริ่มต้น 8) | ไม่ |
-| `DEBUG_MODE` | เช่นเดียวกัน (`true` เพื่อ log ละเอียด) | ไม่ |
-| อีเมลผู้ดูแลระบบคนแรก | หัวข้อ 14 ในไฟล์ SQL | ใช่ |
-| ข้อมูลอาคาร/ห้องจริง | หน้า **รายการห้องปฏิบัติการ** หรือแก้ Seed ในไฟล์ SQL | ใช่ |
-| ผู้อนุมัติแต่ละขั้น | กำหนดผ่าน **บทบาท** ในหน้าผู้ใช้และบทบาท | ใช่ |
-| ทะเบียนอุปกรณ์ | นำเข้าด้วย CSV (`templates/equipment_import_template.csv`) | ใช่ |
+**ห้ามใส่ secret key (`sb_secret_...`) หรือ legacy `service_role` ที่ใดใน repo เด็ดขาด**
+สถาปัตยกรรมนี้ไม่มีที่ใดต้องใช้คีย์นั้น ถ้าพบว่าต้องใช้ แปลว่าออกแบบผิด
 
 ---
 
@@ -109,21 +135,33 @@ BCNB-LABs/
 
 ส่วนนี้เขียนไว้อย่างตรงไปตรงมาเพื่อไม่ให้เกิดความเข้าใจผิด
 
-1. **ยังไม่ได้เชื่อมต่อระบบจริง** โค้ดชุดนี้ยังไม่เคยรันกับ Supabase หรือบัญชี Google Workspace
-   ของวิทยาลัย ต้องตั้งค่าและทดสอบตาม `TEST_CASES.md` ก่อนประกาศใช้
+1. **ยังไม่ได้เชื่อมต่อระบบจริง** หน้าเว็บยังไม่เคยรันกับ Supabase project จริง
+   และยังไม่ได้ทดสอบ Google OAuth กับบัญชีของวิทยาลัย
+   ส่วนที่ทดสอบแล้วคือฐานข้อมูลและสิทธิ์ ซึ่งรันบน PostgreSQL 16 จริง
+   (schema 20 กรณี · สิทธิ์ 60 กรณี ผ่านทั้งหมด)
 2. **ซ้ำซ้อนกับระบบจองห้องเดิม** วิทยาลัยมีระบบที่ `app.bcn.ac.th/bcnbroomreservation`
    ครอบคลุมห้อง LC 401–408 และไม่มี API ให้เชื่อมต่อ ระบบนี้จึง **ตรวจจับการจองซ้อนข้ามระบบไม่ได้**
    มีช่อง `rooms.external_ref` ไว้ให้บันทึกรหัสอ้างอิง แต่การตรวจสอบต้องทำด้วยกระบวนการของคน
    ดูมาตรการที่แนะนำใน `SECURITY_CHECKLIST.md` ข้อ 1
-3. **การแจ้งเตือนภายในแอปเท่านั้น** ยังไม่ได้ส่ง Email หรือ LINE โครงสร้างข้อมูลรองรับไว้แล้ว
-   แต่ต้องเขียนส่วนเชื่อมต่อและทดสอบเพิ่มก่อน
+3. **การแจ้งเตือนภายในแอปเท่านั้น** ยังไม่ได้ส่ง Email หรือ LINE
 4. **บัญชีนักศึกษายังปิดอยู่** (`student_login_enabled = false`) โครงสร้างและ Workflow
    รองรับครบ แต่ต้องมีนโยบายของวิทยาลัยก่อนเปิด
-5. **service_role key อ่านได้โดยผู้ที่มีสิทธิ์แก้ไขโปรเจกต์ Apps Script** จึงต้องจำกัดสิทธิ์
-   Editor ของโปรเจกต์ให้น้อยที่สุด และ rotate key เมื่อมีคนออกจากตำแหน่ง
-6. **ไม่มีการชำระเงินออนไลน์** ค่าปรับหรือการชดใช้บันทึกเป็นข้อมูลเท่านั้น
-7. **รีเฟรชหน้าเว็บแล้วต้องกดเข้าสู่ระบบใหม่** เพราะ token ของแอปเก็บในหน่วยความจำ ไม่เก็บใน
-   localStorage โดยตั้งใจ (Google ยืนยันตัวตนให้อยู่แล้ว การกดเข้าใหม่ใช้เวลาไม่ถึงวินาที)
+5. **repo เป็น public** เพราะ GitHub Pages แผนฟรีต้องการ repo แบบ public
+   ความปลอดภัยไม่พึ่งการปิดโค้ด (RLS ยังกันได้แม้อ่าน SQL ทั้งไฟล์)
+   แต่ถ้าหลุดความลับลงไปแม้ครั้งเดียว ต้องถือว่ารั่วแล้วและ revoke ทันที
+   ไม่ใช่แค่ลบ commit เพราะมี bot ไล่เก็บ commit ของ repo สาธารณะ
+6. **ผู้ที่ push ขึ้น `main` ได้ เปลี่ยนหน้าเว็บที่ผู้ใช้ทุกคนเห็นได้ทันที**
+   เพราะ push คือการ deploy ควรตั้ง Branch protection
+7. **การปรับจำนวนอุปกรณ์ (`qty_total`) ยังทำแบบ read-modify-write ที่หน้าเว็บ**
+   ถ้าเจ้าหน้าที่สองคนแก้จำนวนชิ้นเดียวกันพร้อมกัน ยอดคงเหลืออาจคลาด
+   ส่วนการจ่าย-รับคืนไม่มีปัญหานี้ เพราะล็อกแถวด้วย `SELECT ... FOR UPDATE`
+   ทางแก้ที่ถูกต้องคือย้ายการปรับจำนวนไปเป็น `api_*` อีกตัว — เป็นงานค้าง
+8. **`fn_mark_overdue()` ยังต้องเรียกด้วยมือ** เดิมเรียกจาก Time-driven Trigger
+   ของ Apps Script เมื่อเลิกใช้แล้วไม่มีอะไรเรียก ต้องตั้ง pg_cron แทน
+9. **ไม่มีการชำระเงินออนไลน์** ค่าปรับหรือการชดใช้บันทึกเป็นข้อมูลเท่านั้น
+10. **รีเฟรชหน้าเว็บแล้วยังอยู่ในระบบ** ต่างจากฉบับเดิมที่ต้องกดเข้าใหม่
+    เพราะ Supabase Auth เก็บ JWT ใน localStorage และต่ออายุให้เอง
+    ข้อนี้สะดวกขึ้น แต่หมายความว่า**การ Logout สำคัญขึ้น** บนเครื่องที่ใช้ร่วมกัน
 
 ---
 
@@ -131,8 +169,10 @@ BCNB-LABs/
 
 | ส่วน | สถานะ | หมายเหตุ |
 |---|---|---|
-| ฐานข้อมูลและ RPC | เสร็จ และผ่านการทดสอบบน PostgreSQL 16 | 33 ตาราง, ทดสอบกันจองซ้อน/สต็อก/สิทธิ์ผ่าน |
-| Backend (GAS) | เสร็จ ยังไม่ได้รันกับ Supabase จริง | ตรวจ syntax และความสอดคล้องของชื่อฟังก์ชันแล้ว |
+| ฐานข้อมูล (schema + RPC) | เสร็จ ผ่านการทดสอบบน PostgreSQL 16 | 33 ตาราง 195 constraint ทดสอบ 20 กรณี |
+| ฐานข้อมูล (RLS + สิทธิ์) | เสร็จ ผ่านการทดสอบบน PostgreSQL 16 | 62 policy ทดสอบ 60 กรณี |
 | Frontend | เสร็จ ผ่านการทดสอบ DOM 31 รายการ ไม่มี JS error | ยังไม่ได้ทดสอบบนอุปกรณ์จริง |
+| Supabase Auth + Google OAuth | **ยังไม่ได้ทดสอบ** | ต้องตั้งค่าตาม `DEPLOY_GUIDE.md` |
+| หน้าเว็บต่อ Supabase จริง | **ยังไม่ได้ทดสอบ** | |
 | การแจ้งเตือนภายนอก | ยังไม่ทำ | เตรียมโครงสร้างไว้ |
 | บัญชีนักศึกษา | โครงสร้างเสร็จ ปิดการใช้งานไว้ | รอนโยบาย |

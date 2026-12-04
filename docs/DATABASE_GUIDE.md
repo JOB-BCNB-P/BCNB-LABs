@@ -40,17 +40,26 @@ SELECT p.email, r.code FROM profiles p
 
 ควรได้ 6 บทบาท, ห้องตามที่ Seed ไว้, ค่าตั้งต้น 9 รายการ และผู้ดูแลระบบ 1 คน
 
-## 4. นำค่าไปตั้งใน Apps Script
+## 4. นำค่าไปตั้งใน js/config.js
 
-**Project Settings** > **Data API** (หรือ **API**)
+**Settings** > **API** และ **Settings** > **API Keys**
 
-| ค่าใน Supabase | นำไปใส่ที่ |
-|---|---|
-| Project URL | Script Property `SUPABASE_URL` |
-| `service_role` secret | Script Property `SUPABASE_SERVICE_ROLE_KEY` |
+| ค่าใน Supabase | นำไปใส่ที่ | commit ลง repo ได้ไหม |
+|---|---|---|
+| Project URL | `js/config.js` > `SUPABASE_URL` | ได้ |
+| **publishable** key (`sb_publishable_...`) | `js/config.js` > `SUPABASE_KEY` | ได้ |
 
-> **คำเตือน** `service_role` key ข้าม RLS ได้ทั้งฐานข้อมูล ห้ามนำไปวางในโค้ดฝั่ง Browser
-> ห้ามส่งทางแชต และห้าม commit ลง Git
+> **คำเตือนที่สำคัญที่สุดของไฟล์นี้**
+> Supabase มีคีย์สองชนิด และหยิบผิดตัวเท่ากับเปิดฐานข้อมูลทั้งวิทยาลัย
+>
+> * **publishable** (`sb_publishable_...`) — ไม่มีสิทธิ์ในตัวเอง ทุกคำขอยังถูก RLS บังคับ
+>   เปิดเผยได้โดยการออกแบบ และ **ต้อง** commit ลง repo เพราะหน้าเว็บต้องใช้
+> * **secret** (`sb_secret_...`) หรือ legacy `service_role` (`eyJ...`) — **ข้าม RLS ได้ทั้งหมด**
+>   ห้ามใส่ใน `js/config.js` ห้ามใส่ในไฟล์ใด ๆ ใน repo ห้ามส่งทางแชต
+>   ถ้าใส่ลงไป ใครเปิดหน้าเว็บก็กด View Source อ่านคีย์ แล้วอ่านและแก้ข้อมูล
+>   บุคลากรและนักศึกษาทั้งวิทยาลัยได้ทันที โดยไม่ต้องล็อกอิน
+>
+> สถาปัตยกรรมนี้ไม่มีที่ใดต้องใช้ secret key เลย ถ้าพบว่าต้องใช้ แปลว่าออกแบบผิด
 
 ## 5. ER Diagram
 
@@ -117,7 +126,8 @@ ALTER TABLE room_bookings ADD CONSTRAINT ex_room_bookings_no_overlap
   แต่ **อนุมัติได้เพียงรายเดียว** รายที่สองจะถูกฐานข้อมูลปฏิเสธและ `fn_decide_booking`
   จะแปลงเป็นข้อความภาษาไทยที่เข้าใจง่าย
 - จุดสำคัญ: การตรวจด้วย `SELECT` แล้วค่อย `INSERT` ในโค้ดแอปกันไม่ได้
-  เพราะ Apps Script รันหลาย instance พร้อมกันได้ (race condition)
+  เพราะผู้ใช้หลายคนกดพร้อมกันได้ และในสถาปัตยกรรมนี้โค้ดนั้นรันในเครื่องผู้ใช้
+  ซึ่งแก้ได้ด้วย จึงต้องให้ฐานข้อมูลเป็นผู้ปฏิเสธเท่านั้น (race condition)
 
 ### 6.2 กันจำนวนอุปกรณ์ติดลบ
 
@@ -135,6 +145,7 @@ CREATE TRIGGER trg_audit_no_update BEFORE UPDATE OR DELETE ON audit_logs
 ```
 
 trigger ทำงานแม้กับ `service_role` ซึ่ง bypass RLS ได้ จึงเป็นการป้องกันที่แท้จริง
+ไม่ใช่เพียงการตั้ง policy ที่ผู้มีคีย์ระดับสูงข้ามได้
 
 ### 6.4 ลำดับการอนุมัติ
 
@@ -143,13 +154,48 @@ trigger ทำงานแม้กับ `service_role` ซึ่ง bypass RLS
 
 ## 7. RLS และความปลอดภัย
 
-- เปิด RLS ทุกตาราง **โดยไม่สร้าง policy** = ปฏิเสธ `anon` และ `authenticated` ทั้งหมด
-  ซึ่งเป็นสิ่งที่ต้องการ เพราะ Browser ไม่ได้ต่อ Supabase โดยตรง
-- `REVOKE ALL ... FROM anon, authenticated` บนทุกตาราง ฟังก์ชัน และ sequence
-- ระบบเข้าถึงผ่าน GAS ด้วย `service_role` ซึ่ง bypass RLS โดยออกแบบ
-  **ดังนั้นความปลอดภัยทั้งหมดอยู่ที่การตรวจสิทธิ์ใน GAS** — ดู `SECURITY_CHECKLIST.md`
-- หากภายหลังต้องการให้ Browser ต่อ Supabase ตรง ต้องใช้ `anon` key และเขียน policy
-  ที่จำกัดสิทธิ์ตามผู้ใช้จริงก่อนเท่านั้น
+หน้าเว็บต่อ Supabase โดยตรง ไม่มีชั้นเซิร์ฟเวอร์ที่เชื่อถือได้
+**RLS คือด่านสิทธิ์เดียวที่เหลือ** ทุกค่าที่หน้าเว็บส่งมาถือว่าปลอมได้ทั้งหมด
+ตัวตนที่เชื่อถือได้มีเพียง `auth.uid()` ซึ่ง Supabase Auth เป็นผู้รับรอง
+
+### 7.1 สองไฟล์ ต้องรันทั้งคู่
+
+| ไฟล์ | สร้างอะไร | ถ้ารันไม่ครบ |
+|---|---|---|
+| `BCNB_LABs_supabase.sql` | ตาราง constraint trigger `fn_*` seed · เปิด RLS โดยไม่มี policy | ปฏิเสธทุกอย่าง ใช้งานไม่ได้เลย |
+| `BCNB_LABs_security.sql` | schema `lab` · policy 62 ข้อ · `api_*` · audit trigger | — |
+
+รันไฟล์แรกอย่างเดียวแล้วเปิดเว็บ = ล็อกอินได้แต่มองไม่เห็นอะไรเลย ซึ่งปลอดภัย
+แต่ถ้าแก้ปัญหานั้นด้วยการเขียน policy `USING (true)` เอง = เปิดฐานข้อมูลทั้งหมด
+ให้รัน `BCNB_LABs_security.sql` เท่านั้น
+
+### 7.2 ชั้นการป้องกันที่ได้
+
+- `lab.me()` คืนค่าเฉพาะบัญชีสถานะ `active` บัญชี `pending` หรือ `suspended`
+  จึงถูกทุก policy ปฏิเสธโดยอัตโนมัติ ไม่ต้องเขียนเงื่อนไขซ้ำ 31 ตาราง
+- ตารางธุรกรรม (คำขอจอง คำขอยืม การอนุมัติ ประวัติ) เปิดเฉพาะ `SELECT`
+  การเขียนถูกถอนสิทธิ์ระดับ `GRANT` ต้องผ่าน `api_*` เท่านั้น
+  จึงข้ามการตรวจเวลาทับ สต็อก และลำดับขั้นอนุมัติไม่ได้
+- `fn_*` ทุกตัวถูก `REVOKE ALL ... FROM PUBLIC, anon, authenticated`
+  ข้อนี้พลาดง่ายที่สุด เพราะ PostgreSQL ให้ `EXECUTE` แก่ `PUBLIC`
+  เป็นค่าตั้งต้นของทุกฟังก์ชันที่สร้างใหม่ การ REVOKE จาก `anon`
+  กับ `authenticated` อย่างเดียว **ไม่มีผล** ยืนยันได้จาก `pg_proc.proacl`
+  ที่ยังมี `=X/postgres` ค้างอยู่
+- ผู้มีสิทธิ์ `user.manage` ให้บทบาท `admin` แก่ใครไม่ได้ เว้นแต่เป็น `admin` เอง
+  (เงื่อนไขใน policy `p_write` ของ `user_roles`) ไม่เช่นนั้นจะยกตัวเองได้ทันที
+- `profiles` ไม่เปิด `UPDATE` ให้ผู้ใช้แก้แถวตัวเอง เพราะ RLS ไม่คุมระดับคอลัมน์
+  ถ้าเปิด ผู้ใช้จะตั้ง `status='active'` หรือเปลี่ยน `email` ของตัวเองได้
+  การแก้ข้อมูลส่วนตัวใช้ `api_update_my_profile()` ที่จำกัดคอลัมน์ไว้แล้ว
+
+### 7.3 ตรวจผลด้วยของจริง
+
+```bash
+# บน PostgreSQL ที่ไม่มี Supabase Auth — ไฟล์ทดสอบจำลอง auth.uid() ให้
+psql -d ฐานข้อมูลใหม่ -f database/BCNB_LABs_security_test.sql
+```
+
+ต้องได้ 60 ข้อผ่านทั้งหมด **ห้ามรันไฟล์นี้บน project ที่ใช้งานจริง**
+เพราะส่วนที่ 0 เขียนทับ `auth.uid()`
 
 ## 8. สำรองข้อมูลและการกู้คืน
 
@@ -167,4 +213,24 @@ trigger ทำงานแม้กับ `service_role` ซึ่ง bypass RLS
 2. แจ้งเตือนล่วงหน้า 24 ชั่วโมงสำหรับรายการที่ใกล้ครบกำหนด (กันแจ้งซ้ำในรอบ 20 ชั่วโมง)
 3. ปิดรายการจองที่ผ่านพ้นเวลาแล้วเป็น `completed`
 
-เรียกผ่าน Time-driven Trigger ของ Apps Script (`dailyMaintenanceJob`) — ดู `GAS_SETUP_GUIDE.md`
+**ยังต้องเรียกด้วยมือ** — เป็นงานค้างที่ต้องทำก่อนเปิดใช้จริง
+
+เดิมเรียกผ่าน Time-driven Trigger ของ Apps Script เมื่อเลิกใช้ Apps Script
+ไม่มีอะไรเรียกฟังก์ชันนี้แล้ว คำขอที่เลยกำหนดคืนจะไม่เปลี่ยนเป็น `overdue` เอง
+และรายงานค้างคืนจะไม่ตรงกับความจริง
+
+ทางเลือกที่ถูกต้องสองทาง
+
+1. **pg_cron ใน Supabase** (แนะนำ) ทำงานในฐานข้อมูล ไม่พึ่งอะไรภายนอก
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS pg_cron;
+   SELECT cron.schedule('bcnb-labs-mark-overdue', '0 1 * * *',
+                        $$SELECT public.fn_mark_overdue()$$);
+   ```
+   เวลา `0 1 * * *` เป็น UTC = 08:00 ตามเวลาไทย
+2. **GitHub Actions ตั้งเวลา** เรียก `api_mark_overdue()` ด้วยบัญชีผู้ดูแลระบบ
+   ทางนี้ต้องเก็บ credential ไว้ใน repo secrets และ repo นี้เป็น public
+   จึงเสี่ยงกว่าและไม่แนะนำ
+
+ระหว่างที่ยังไม่ได้ตั้ง ผู้ดูแลระบบกด `api_mark_overdue()` จากหน้าตั้งค่าระบบได้
+(เฉพาะบทบาท `admin`)
