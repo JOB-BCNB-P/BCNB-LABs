@@ -16,8 +16,8 @@ window.LABS_CONFIG = {
   // TODO: ใส่ค่าจาก Supabase project ที่สร้างใหม่
   //        Settings -> API  (Project URL)
   //        Settings -> API Keys  (publishable key)
-  SUPABASE_URL: 'https://PROJECT_REF.supabase.co',
-  SUPABASE_KEY: 'sb_publishable_REPLACE_ME',
+  SUPABASE_URL: 'https://nmiptxdhmmeumbgfswkq.supabase.co',
+  SUPABASE_KEY: 'sb_publishable_cjube4Hs0UMxWI1YMY7oNQ_o1HobjuU',
 
   ALLOWED_DOMAIN: 'bcn.ac.th',
   APP_NAME: 'BCNB-LABs',
